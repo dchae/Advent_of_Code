@@ -4,7 +4,7 @@ from functools import reduce
 from pathlib import Path
 
 
-def parse(text):
+def parse(text: str):
     lines = text.strip().split("\n")
     return lines
 
@@ -28,5 +28,7 @@ for name in sys.argv[1:] or FILES:
     input = parse((Path(__file__).parent / name).read_text())
 
     print(f"--- {name}")
-    print("part 1:", part1(input))
-    print("part 2:", part2(input))
+    print("part 1:")
+    print(part1(input))
+    print("part 2:")
+    print(part2(input))

@@ -29,7 +29,7 @@ def part1(input):
     return pos
 
 
-def part2(input: str):
+def part2(input):
     available_instructions = Counter(input)
 
     pos = 0
@@ -50,8 +50,6 @@ def part2(input: str):
                     del available_instructions[c]
 
                 break
-
-        cur_char = base[pos % len(base)]
 
     return pos
 

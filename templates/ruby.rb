@@ -22,6 +22,8 @@ FILES = [
   input = parse(File.read(File.expand_path(name, __dir__)))
 
   puts "--- #{name}"
-  puts "part 1: #{part1(input)}"
-  puts "part 2: #{part2(input)}"
+  puts 'part 1:'
+  puts part1(input)
+  puts 'part 2:'
+  puts part2(input)
 end

@@ -32,6 +32,8 @@ for (const name of args.length > 0 ? args : FILES) {
   const input = parse(readFileSync(resolve(__dirname, name), "utf-8"));
 
   console.log(`--- ${name}`);
-  console.log("part 1:", part1(input));
-  console.log("part 2:", part2(input));
+  console.log("part 1:");
+  console.log(part1(input));
+  console.log("part 2:");
+  console.log(part2(input));
 }
