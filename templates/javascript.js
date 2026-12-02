@@ -4,8 +4,7 @@ const {
   transpose,
   rotate,
 } = require("../../js_modules/helpers.js");
-const { existsSync } = require("fs");
-const { basename, join } = require("path");
+const { resolve } = require("path");
 
 function parse(text) {
   const lines = text.trim().split("\n");
@@ -22,19 +21,15 @@ function part2(input) {
   return res;
 }
 
+const FILES = [
+  "exinput.txt",
+  "input.txt",
+];
+
 const args = process.argv.slice(2);
-const defaults = ["exinput.txt", "input.txt"].map((name) => join(__dirname, name));
-const paths = args.length > 0 ? args : defaults;
 
-for (const path of paths) {
-  const name = basename(path);
-
-  if (args.length === 0 && !(existsSync(path) && readFileSync(path, "utf-8").trim())) {
-    console.log(`(skipping ${name}: missing or empty)`);
-    continue;
-  }
-
-  const input = parse(readFileSync(path, "utf-8"));
+for (const name of args.length > 0 ? args : FILES) {
+  const input = parse(readFileSync(resolve(__dirname, name), "utf-8"));
 
   console.log(`--- ${name}`);
   console.log("part 1:", part1(input));

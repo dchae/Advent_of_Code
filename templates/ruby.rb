@@ -13,18 +13,13 @@ def part2(input)
   res
 end
 
-defaults = %w[exinput.txt input.txt].map { |name| File.join(__dir__, name) }
-paths = ARGV.empty? ? defaults : ARGV
+FILES = [
+  'exinput.txt',
+  'input.txt',
+]
 
-paths.each do |path|
-  name = File.basename(path)
-
-  if ARGV.empty? && !(File.exist?(path) && !File.read(path).strip.empty?)
-    puts "(skipping #{name}: missing or empty)"
-    next
-  end
-
-  input = parse(File.read(path))
+(ARGV.empty? ? FILES : ARGV).each do |name|
+  input = parse(File.read(File.expand_path(name, __dir__)))
 
   puts "--- #{name}"
   puts "part 1: #{part1(input)}"

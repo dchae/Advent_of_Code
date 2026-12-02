@@ -33,7 +33,7 @@ No Advent of Code session token found, so nothing was downloaded.
   1. Log in at https://adventofcode.com
   2. Copy the value of the `session` cookie (browser dev tools > storage/cookies)
   3. Save it to {token_path}  (or export AOC_SESSION)
-  4. Run: ./aoc fetch {day} {year}"""
+  4. Run: ./aoc fetch {year} {day}"""
 
 
 class AocError(Exception):
@@ -52,10 +52,18 @@ def current_year() -> int:
     return now.year if now.month == 12 else now.year - 1
 
 
-def parse_year(text: str) -> int:
-    """Accept a short year: `25` means 2025."""
-    year = int(text)
-    return year + 2000 if year < 100 else year
+def split_when(when: list[int]) -> tuple[int | None, int | None]:
+    """`[year] [day]` -> (year, day). A lone number is a day unless it is a full year."""
+    if len(when) > 2:
+        raise AocError("Too many numbers; expected [year] [day].")
+
+    if len(when) == 2:
+        return when[0], when[1]
+
+    if len(when) == 1:
+        return (when[0], None) if when[0] >= 100 else (None, when[0])
+
+    return None, None
 
 
 def last_day(year: int) -> int:
@@ -94,23 +102,25 @@ def existing_days(year: int) -> list[int]:
     return sorted(int(n) for n in names if re.fullmatch(r"\d\d", n) and int(n) > 0)
 
 
-def default_new_day(year: int) -> int:
-    """Today's puzzle if it is out and not started, else the day after the latest."""
+def default_fetch_day(year: int) -> int:
+    """Today's puzzle during the event, else the first day not started yet."""
     days = existing_days(year)
     now = aoc_now()
     is_puzzle_day = (now.year, now.month) == (year, 12) and now.day <= last_day(year)
 
-    if is_puzzle_day and now.day not in days:
+    if is_puzzle_day:
         return now.day
 
-    return max(days, default=0) + 1
+    unstarted = [d for d in range(1, last_day(year) + 1) if d not in days]
+
+    return unstarted[0] if unstarted else days[-1]
 
 
 def latest_day(year: int) -> int:
     days = existing_days(year)
 
     if not days:
-        raise AocError(f"No day folders in {year}/ yet. Start one with: ./aoc new")
+        raise AocError(f"No day folders in {year}/ yet. Start one with: ./aoc fetch")
 
     return days[-1]
 
@@ -279,43 +289,39 @@ def download(year: int, day: int) -> bool:
 # --- commands --------------------------------------------------------------
 
 
-def cmd_new(args: argparse.Namespace) -> int:
-    year = args.year or current_year()
-    day = args.day or default_new_day(year)
-    ext = extension(args.lang)
-    check_unlocked(year, day)
+def scaffold(folder: Path, day: int, lang: str | None) -> None:
+    """Create the solution from a template, unless the day already has one."""
+    started = any((folder / f"{day:02d}.{ext}").exists() for ext in LANGS.values())
+
+    if started and lang is None:
+        return
+
+    ext = extension(lang or "python")
+    solution = folder / f"{day:02d}.{ext}"
+
+    if solution.exists():
+        return
 
     template = next((p for p in TEMPLATES.glob(f"*.{ext}")), None)
 
     if template is None:
         raise AocError(f"No template for .{ext} in {TEMPLATES}")
 
-    folder = day_dir(year, day)
-    folder.mkdir(parents=True, exist_ok=True)
-    solution = folder / f"{day:02d}.{ext}"
-    print(f"{year} day {day}: {folder.relative_to(ROOT)}/")
-
-    if solution.exists():
-        print(f"  {solution.name}        kept (already there)")
-    else:
-        shutil.copyfile(template, solution)
-        print(f"  {solution.name}        created from templates/{template.name}")
-
-    (folder / "exinput.txt").touch()
-    download(year, day)
-
-    return 0
+    shutil.copyfile(template, solution)
+    print(f"  {solution.name}        created from templates/{template.name}")
 
 
 def cmd_fetch(args: argparse.Namespace) -> int:
     year = args.year or current_year()
-    day = args.day or latest_day(year)
+    day = args.day or default_fetch_day(year)
+    check_unlocked(year, day)
+
     folder = day_dir(year, day)
-
-    if not folder.is_dir():
-        raise AocError(f"{folder.relative_to(ROOT)}/ does not exist. Use: ./aoc new {day} {year}")
-
+    folder.mkdir(parents=True, exist_ok=True)
     print(f"{year} day {day}: {folder.relative_to(ROOT)}/")
+
+    scaffold(folder, day, args.lang)
+    (folder / "exinput.txt").touch()
 
     return 0 if download(year, day) else 1
 
@@ -350,20 +356,13 @@ def cmd_run(args: argparse.Namespace) -> int:
     folder = day_dir(year, day)
 
     if not folder.is_dir():
-        raise AocError(f"{folder.relative_to(ROOT)}/ does not exist. Use: ./aoc new {day} {year}")
+        raise AocError(f"{folder.relative_to(ROOT)}/ does not exist. Use: ./aoc fetch {year} {day}")
 
     solution = find_solution(folder, day, args.lang)
-    names = [args.only] if args.only else ["exinput.txt", "input.txt"]
-    inputs = []
+    inputs = [args.only] if args.only else []  # none: the solution's own FILES list
 
-    for name in names:
-        if is_blank(folder / name):
-            print(f"(skipping {name}: missing or empty)")
-        else:
-            inputs.append(name)
-
-    if not inputs:
-        raise AocError("No input to run on. Fill exinput.txt or run: ./aoc fetch")
+    if args.only and is_blank(folder / args.only):
+        raise AocError(f"{args.only} is missing or empty. Fill it or run: ./aoc fetch")
 
     command = [INTERPRETERS[solution.suffix[1:]], solution.name, *inputs]
     sys.stdout.flush()
@@ -380,18 +379,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     def add(name: str, func, help: str) -> argparse.ArgumentParser:
         sub = commands.add_parser(name, help=help, description=help)
-        sub.add_argument("day", nargs="?", type=int, help="day of the month")
-        sub.add_argument("year", nargs="?", type=parse_year,
-                         help="2025 or 25; default: current AoC year")
+        sub.add_argument("when", nargs="*", type=int, metavar="[year] [day]",
+                         help="e.g. `2025 8`, or just `8` for this year")
         sub.set_defaults(func=func)
         return sub
 
-    new = add("new", cmd_new, "scaffold a day and download its input, example and text")
-    new.add_argument("-l", "--lang", default="python", help="python (default), ruby, javascript")
+    fetch = add("fetch", cmd_fetch,
+                "start a day or refresh it: solution from a template, input, example, puzzle.md")
+    fetch.add_argument("-l", "--lang", help="python (default), ruby, javascript")
 
-    add("fetch", cmd_fetch, "download a missing input and refresh puzzle.md (part two)")
-
-    run = add("run", cmd_run, "run a solution on exinput.txt, then input.txt")
+    run = add("run", cmd_run, "run a solution on the files in its FILES list")
     run.add_argument("-l", "--lang", help="pick a language if the day has several")
     only = run.add_mutually_exclusive_group()
     only.add_argument("-e", "--example", dest="only", action="store_const", const="exinput.txt",
@@ -406,6 +403,7 @@ def main() -> int:
     args = build_parser().parse_args()
 
     try:
+        args.year, args.day = split_when(args.when)
         return args.func(args)
     except AocError as err:
         print(f"aoc: {err}", file=sys.stderr)

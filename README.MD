@@ -20,17 +20,19 @@ Each day lives in `YEAR/DD/`: the solution (`DD.py`), `exinput.txt` (the example
 `./aoc` is a single-file script; it only needs [uv](https://docs.astral.sh/uv/).
 
 ```sh
-./aoc new          # scaffold today's day from templates/, download input, example and puzzle.md
-./aoc run          # run the latest day on exinput.txt, then input.txt
+./aoc fetch        # start today's day: solution from templates/, input, example and puzzle.md
+./aoc run          # run the latest day on the files in its FILES list
 ./aoc run -e       # example only (-r: real input only)
-./aoc fetch        # after solving part 1: refresh puzzle.md with part 2
+./aoc fetch        # again after solving part 1: refresh puzzle.md with part 2
 ```
 
-All commands take an optional `[day] [year]`, e.g. `./aoc run 3 2025`. Use
-`./aoc new -l ruby` or `-l javascript` for another language. A solution also runs
+All commands take an optional `[year] [day]`, e.g. `./aoc run 2025 3`; a
+lone number is a day in the current year. Use
+`./aoc fetch -l ruby` or `-l javascript` for another language. A solution also runs
 by hand: with no arguments (e.g. from an editor's run-file command, any working
-directory) it runs the `exinput.txt` and `input.txt` next to it, skipping a missing or
-empty one; `python3 02.py exinput.txt` runs just the files named.
+directory) it runs the files in the `FILES` list at the bottom of the solution; comment
+out `"input.txt"` there to run the example only. `python3 02.py exinput.txt` runs just
+the files named.
 
 ## One-time setup
 

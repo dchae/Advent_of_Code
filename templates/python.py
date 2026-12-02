@@ -19,18 +19,14 @@ def part2(input):
     return res
 
 
-args = sys.argv[1:]
-here = Path(__file__).parent
+FILES = [
+    "exinput.txt",
+    "input.txt",
+]
 
-for path in args or [here / "exinput.txt", here / "input.txt"]:
-    path = Path(path)
+for name in sys.argv[1:] or FILES:
+    input = parse((Path(__file__).parent / name).read_text())
 
-    if not args and not (path.exists() and path.read_text().strip()):
-        print(f"(skipping {path.name}: missing or empty)")
-        continue
-
-    input = parse(path.read_text())
-
-    print(f"--- {path.name}")
+    print(f"--- {name}")
     print("part 1:", part1(input))
     print("part 2:", part2(input))
