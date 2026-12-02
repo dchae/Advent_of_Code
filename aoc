@@ -52,6 +52,12 @@ def current_year() -> int:
     return now.year if now.month == 12 else now.year - 1
 
 
+def parse_year(text: str) -> int:
+    """Accept a short year: `25` means 2025."""
+    year = int(text)
+    return year + 2000 if year < 100 else year
+
+
 def last_day(year: int) -> int:
     return 12 if year >= 2025 else 25
 
@@ -375,7 +381,8 @@ def build_parser() -> argparse.ArgumentParser:
     def add(name: str, func, help: str) -> argparse.ArgumentParser:
         sub = commands.add_parser(name, help=help, description=help)
         sub.add_argument("day", nargs="?", type=int, help="day of the month")
-        sub.add_argument("year", nargs="?", type=int, help="default: current AoC year")
+        sub.add_argument("year", nargs="?", type=parse_year,
+                         help="2025 or 25; default: current AoC year")
         sub.set_defaults(func=func)
         return sub
 
