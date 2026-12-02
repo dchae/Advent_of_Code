@@ -1,0 +1,409 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = [
+#     "advent-of-code-data>=2.2,<3",
+#     "markdownify>=1.1",
+# ]
+# ///
+"""Advent of Code helper: scaffold a day, fetch its data, run the solution."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import urljoin
+from zoneinfo import ZoneInfo
+
+ROOT = Path(__file__).resolve().parent
+TEMPLATES = ROOT / "templates"
+AOC_TZ = ZoneInfo("America/New_York")
+
+LANGS = {"python": "py", "ruby": "rb", "javascript": "js"}  # also the run preference
+INTERPRETERS = {"py": "python3", "rb": "ruby", "js": "node"}
+
+TOKEN_HELP = """\
+No Advent of Code session token found, so nothing was downloaded.
+  1. Log in at https://adventofcode.com
+  2. Copy the value of the `session` cookie (browser dev tools > storage/cookies)
+  3. Save it to {token_path}  (or export AOC_SESSION)
+  4. Run: ./aoc fetch {day} {year}"""
+
+
+class AocError(Exception):
+    """A problem to report to the user without a traceback."""
+
+
+# --- dates and folders -----------------------------------------------------
+
+
+def aoc_now() -> datetime:
+    return datetime.now(tz=AOC_TZ)
+
+
+def current_year() -> int:
+    now = aoc_now()
+    return now.year if now.month == 12 else now.year - 1
+
+
+def last_day(year: int) -> int:
+    return 12 if year >= 2025 else 25
+
+
+def check_day(year: int, day: int) -> None:
+    if year < 2015 or not 1 <= day <= last_day(year):
+        raise AocError(f"{year} day {day} is not an Advent of Code puzzle.")
+
+
+def check_unlocked(year: int, day: int) -> None:
+    check_day(year, day)
+    unlock = datetime(year, 12, day, tzinfo=AOC_TZ)
+
+    if aoc_now() < unlock:
+        local = unlock.astimezone().strftime("%Y-%m-%d %H:%M %Z")
+        raise AocError(
+            f"{year} day {day} is still locked; it unlocks at midnight US Eastern "
+            f"({local}). Nothing was requested."
+        )
+
+
+def day_dir(year: int, day: int) -> Path:
+    return ROOT / str(year) / f"{day:02d}"
+
+
+def existing_days(year: int) -> list[int]:
+    """Days that have a `YEAR/DD` folder (`00` template folders don't count)."""
+    year_dir = ROOT / str(year)
+
+    if not year_dir.is_dir():
+        return []
+
+    names = (p.name for p in year_dir.iterdir() if p.is_dir())
+    return sorted(int(n) for n in names if re.fullmatch(r"\d\d", n) and int(n) > 0)
+
+
+def default_new_day(year: int) -> int:
+    """Today's puzzle if it is out and not started, else the day after the latest."""
+    days = existing_days(year)
+    now = aoc_now()
+    is_puzzle_day = (now.year, now.month) == (year, 12) and now.day <= last_day(year)
+
+    if is_puzzle_day and now.day not in days:
+        return now.day
+
+    return max(days, default=0) + 1
+
+
+def latest_day(year: int) -> int:
+    days = existing_days(year)
+
+    if not days:
+        raise AocError(f"No day folders in {year}/ yet. Start one with: ./aoc new")
+
+    return days[-1]
+
+
+def extension(lang: str) -> str:
+    """Accept a language name (`python`) or its extension (`py`)."""
+    if lang in LANGS:
+        return LANGS[lang]
+
+    if lang in LANGS.values():
+        return lang
+
+    raise AocError(f"Unknown language {lang!r}. Choose from: {', '.join(LANGS)}.")
+
+
+# --- downloading (aocd) ----------------------------------------------------
+
+
+def token_path() -> Path:
+    from aocd.models import AOCD_CONFIG_DIR
+
+    return AOCD_CONFIG_DIR / "token"
+
+
+def has_token() -> bool:
+    if os.environ.get("AOC_SESSION"):
+        return True
+
+    try:
+        return bool(token_path().read_text(encoding="utf-8").strip())
+    except FileNotFoundError:
+        return False
+
+
+def is_blank(path: Path) -> bool:
+    return not path.exists() or not path.read_text(encoding="utf-8").strip()
+
+
+def save_input(puzzle, path: Path) -> None:
+    if not is_blank(path):
+        print("  input.txt    kept (already there)")
+        return
+
+    path.write_text(puzzle.input_data + "\n", encoding="utf-8")
+    print("  input.txt    downloaded")
+
+
+def save_example(puzzle, path: Path) -> None:
+    """Best effort: aocd guesses the example from the puzzle text."""
+    examples = puzzle.examples
+
+    if not examples:
+        print("  exinput.txt  left empty (no example found; paste it from puzzle.md)")
+        return
+
+    example = examples[0]
+    path.write_text(example.input_data.rstrip("\n") + "\n", encoding="utf-8")
+    print("  exinput.txt  pre-filled from the first example (check it against puzzle.md)")
+
+    for part, answer in (("1", example.answer_a), ("2", example.answer_b)):
+        if answer:
+            print(f"               expected part {part}: {answer}")
+
+
+def puzzle_html(puzzle, refresh: bool) -> str:
+    """The raw puzzle page, from aocd's cache where possible.
+
+    Relies on aocd internals: there is no public API for the prose, so this
+    calls the private `Puzzle._get_prose` (aocd 2.2.x). With `refresh` it makes
+    at most one request, and only while the cached page still lacks part two.
+    """
+    return puzzle._get_prose(force_precheck=refresh)
+
+
+def puzzle_markdown(html: str, year: int, day: int) -> str:
+    """Convert the `<article class="day-desc">` parts of a puzzle page."""
+    from bs4 import BeautifulSoup
+    from markdownify import markdownify
+
+    url = f"https://adventofcode.com/{year}/day/{day}"
+    articles = BeautifulSoup(html, "html.parser").find_all("article", class_="day-desc")
+
+    if not articles:
+        raise AocError("no puzzle description found in the page")
+
+    title = f"Day {day}"
+
+    for index, article in enumerate(articles):
+        for heading in article.find_all("h2"):
+            text = heading.get_text().strip("- ")
+
+            if index == 0:
+                title = text
+                heading.decompose()
+            else:
+                heading.string = text
+
+        for link in article.find_all("a", href=True):
+            link["href"] = urljoin(url, link["href"])
+
+        # `<code><em>42</em></code>` would lose its emphasis; flip it to em > code.
+        for code in article.find_all("code"):
+            children = list(code.children)
+
+            if code.parent.name != "pre" and len(children) == 1 and children[0].name == "em":
+                children[0].name, code.name = "code", "em"
+
+    parts = [markdownify(str(a), heading_style="ATX", bullets="-") for a in articles]
+    body = "\n\n".join(part.strip() for part in parts)
+
+    return f"# Advent of Code {year} - {title}\n\n<{url}>\n\n{body}\n"
+
+
+def save_puzzle(puzzle, path: Path, refresh: bool) -> None:
+    html = puzzle_html(puzzle, refresh)
+    path.write_text(puzzle_markdown(html, puzzle.year, puzzle.day), encoding="utf-8")
+    print("  puzzle.md    written")
+
+
+def attempt(label: str, step, *args) -> bool:
+    """Run one download step; report a failure instead of raising."""
+    from aocd.exceptions import DeadTokenError
+
+    try:
+        step(*args)
+        return True
+    except DeadTokenError:
+        print(f"  {label}: the session token is expired or wrong; replace {token_path()}")
+    except Exception as err:  # aocd internals or the network; keep going
+        print(f"  {label}: failed ({type(err).__name__}: {err})")
+
+    return False
+
+
+def download(year: int, day: int) -> bool:
+    """Fetch input, example and puzzle text into the day folder."""
+    check_unlocked(year, day)
+    folder = day_dir(year, day)
+
+    if not has_token():
+        print(TOKEN_HELP.format(token_path=token_path(), day=day, year=year))
+        return False
+
+    from aocd.models import Puzzle
+
+    puzzles = []
+
+    if not attempt("login", lambda: puzzles.append(Puzzle(year=year, day=day))):
+        return False
+
+    puzzle = puzzles[0]
+    results = [attempt("input.txt", save_input, puzzle, folder / "input.txt")]
+    example_path = folder / "exinput.txt"
+    wants_example = is_blank(example_path)
+
+    if wants_example:
+        results.append(attempt("exinput.txt", save_example, puzzle, example_path))
+
+    # Reading the examples already refreshed aocd's cached page, so don't ask twice.
+    refresh = not wants_example
+    results.append(attempt("puzzle.md", save_puzzle, puzzle, folder / "puzzle.md", refresh))
+
+    return all(results)
+
+
+# --- commands --------------------------------------------------------------
+
+
+def cmd_new(args: argparse.Namespace) -> int:
+    year = args.year or current_year()
+    day = args.day or default_new_day(year)
+    ext = extension(args.lang)
+    check_unlocked(year, day)
+
+    template = next((p for p in TEMPLATES.glob(f"*.{ext}")), None)
+
+    if template is None:
+        raise AocError(f"No template for .{ext} in {TEMPLATES}")
+
+    folder = day_dir(year, day)
+    folder.mkdir(parents=True, exist_ok=True)
+    solution = folder / f"{day:02d}.{ext}"
+    print(f"{year} day {day}: {folder.relative_to(ROOT)}/")
+
+    if solution.exists():
+        print(f"  {solution.name}        kept (already there)")
+    else:
+        shutil.copyfile(template, solution)
+        print(f"  {solution.name}        created from templates/{template.name}")
+
+    (folder / "exinput.txt").touch()
+    download(year, day)
+
+    return 0
+
+
+def cmd_fetch(args: argparse.Namespace) -> int:
+    year = args.year or current_year()
+    day = args.day or latest_day(year)
+    folder = day_dir(year, day)
+
+    if not folder.is_dir():
+        raise AocError(f"{folder.relative_to(ROOT)}/ does not exist. Use: ./aoc new {day} {year}")
+
+    print(f"{year} day {day}: {folder.relative_to(ROOT)}/")
+
+    return 0 if download(year, day) else 1
+
+
+def find_solution(folder: Path, day: int, lang: str | None) -> Path:
+    wanted = [extension(lang)] if lang else list(LANGS.values())
+    found = [folder / f"{day:02d}.{ext}" for ext in wanted]
+    solution = next((p for p in found if p.is_file()), None)
+
+    if solution is None:
+        names = ", ".join(p.name for p in found)
+        raise AocError(f"No solution in {folder.relative_to(ROOT)}/ (looked for {names}).")
+
+    return solution
+
+
+def solution_env() -> dict[str, str]:
+    """The caller's environment, without the uv environment this script runs in."""
+    env = dict(os.environ)
+    env.pop("VIRTUAL_ENV", None)
+    own_bin = str(Path(sys.executable).parent)
+    paths = env.get("PATH", "").split(os.pathsep)
+    env["PATH"] = os.pathsep.join(p for p in paths if p != own_bin)
+
+    return env
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    year = args.year or current_year()
+    day = args.day or latest_day(year)
+    check_day(year, day)
+    folder = day_dir(year, day)
+
+    if not folder.is_dir():
+        raise AocError(f"{folder.relative_to(ROOT)}/ does not exist. Use: ./aoc new {day} {year}")
+
+    solution = find_solution(folder, day, args.lang)
+    names = [args.only] if args.only else ["exinput.txt", "input.txt"]
+    inputs = []
+
+    for name in names:
+        if is_blank(folder / name):
+            print(f"(skipping {name}: missing or empty)")
+        else:
+            inputs.append(name)
+
+    if not inputs:
+        raise AocError("No input to run on. Fill exinput.txt or run: ./aoc fetch")
+
+    command = [INTERPRETERS[solution.suffix[1:]], solution.name, *inputs]
+    sys.stdout.flush()
+
+    return subprocess.run(command, cwd=folder, env=solution_env()).returncode
+
+
+# --- cli -------------------------------------------------------------------
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="aoc", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    def add(name: str, func, help: str) -> argparse.ArgumentParser:
+        sub = commands.add_parser(name, help=help, description=help)
+        sub.add_argument("day", nargs="?", type=int, help="day of the month")
+        sub.add_argument("year", nargs="?", type=int, help="default: current AoC year")
+        sub.set_defaults(func=func)
+        return sub
+
+    new = add("new", cmd_new, "scaffold a day and download its input, example and text")
+    new.add_argument("-l", "--lang", default="python", help="python (default), ruby, javascript")
+
+    add("fetch", cmd_fetch, "download a missing input and refresh puzzle.md (part two)")
+
+    run = add("run", cmd_run, "run a solution on exinput.txt, then input.txt")
+    run.add_argument("-l", "--lang", help="pick a language if the day has several")
+    only = run.add_mutually_exclusive_group()
+    only.add_argument("-e", "--example", dest="only", action="store_const", const="exinput.txt",
+                      help="example input only")
+    only.add_argument("-r", "--real", dest="only", action="store_const", const="input.txt",
+                      help="real input only")
+
+    return parser
+
+
+def main() -> int:
+    args = build_parser().parse_args()
+
+    try:
+        return args.func(args)
+    except AocError as err:
+        print(f"aoc: {err}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
