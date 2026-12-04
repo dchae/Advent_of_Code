@@ -48,28 +48,22 @@ def get_distance(coord1: tuple[int, int], coord2: tuple[int, int]):
 
 
 def part2(trees, height, width):
-    count = 0  # count the number of top left trees - includes northmost tip of diamond, not westmost
+    count = 0  # count the number of top left trees
 
     for x, y in trees:
-        # find top right tree
-        y_range = height - x
-        for y2 in range(max(0, y - y_range), min(height, y + y_range)):
+        # find the single tree in the bottom right quadrant from the "root" tree
+
+        for y2 in range(y, height):
             for x2 in range(x + 1, width):
-                # for any cell that is to the right of top left, but never more above/below than right:
 
                 if (x2, y2) not in trees:
                     continue
 
-                # find the vector to that
-                y_delta, x_delta = y2 - y, x2 - x
+                # find the vector to the tree in this quadrant
+                dx, dy = x2 - x, y2 - y
 
-                # y_delta is positive when top_right is below top_left, else negative
-                if y_delta > x_delta or (y_delta < 0 and abs(y_delta) >= x_delta):
-                    continue
-
-                x3, y3 = x - y_delta, y + x_delta
-
-                x4, y4 = x2 - y_delta, y2 + x_delta
+                x3, y3 = x - dy, y + dx
+                x4, y4 = x2 - dy, y2 + dx
 
                 if (x3, y3) in trees and (x4, y4) in trees:
                     count += 1
