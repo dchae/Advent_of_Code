@@ -10,27 +10,29 @@ def parse(text: str):
     return [s.strip("[]") for s in lines[0].split()]
 
 
-def calculate(ops: list[str], init_val=0):
-    val = init_val
-    for op in ops:
-        if op.isnumeric():
-            val *= 10
-            val += int(op)
-        elif op[0] == "*":
-            val *= int(op[1:])
-        elif op[0] == "/":
-            val //= int(op[1:])
-        elif m := re.fullmatch(r"(\d+)\-\>(\d+)", op):
-            a = m.group(1)
-            b = m.group(2)
-            val = int(str(val).replace(a, b))
-        elif op == "oct":
-            val = int(oct(val)[2:])
-        elif op == "bksp":
-            val //= 10
-        else:
-            raise ValueError(f"Unexpected operation: {op}")
-    return val if val < 10000 else init_val
+@cache
+def calculate(val: int, op: str):
+    new_val = val
+
+    if op.isnumeric():
+        new_val *= 10
+        new_val += int(op)
+    elif op[0] == "*":
+        new_val *= int(op[1:])
+    elif op[0] == "/":
+        new_val //= int(op[1:])
+    elif m := re.fullmatch(r"(\d+)\-\>(\d+)", op):
+        a = m.group(1)
+        b = m.group(2)
+        new_val = int(str(new_val).replace(a, b))
+    elif op == "oct":
+        new_val = int(oct(new_val)[2:])
+    elif op == "bksp":
+        new_val //= 10
+    else:
+        raise ValueError(f"Unexpected operation: {op}")
+
+    return new_val if new_val < 10000 else val
 
 
 def part1(ops: list[str]):
@@ -44,10 +46,11 @@ def part1(ops: list[str]):
         if len(sequence) > limit:
             return
 
-        val = calculate(sequence)
-        if val not in seen:
-            # print(f"{val}: {', '.join(sequence)}")
+        val = 0
+        for op in sequence:
+            val = calculate(val, op)
 
+        if val not in seen:
             seen.add(val)
 
         for op in ops:
@@ -75,19 +78,10 @@ def part2(ops: list[str]):
 
     seen = set([0])
 
-    noop = False
-    while not noop:
-        noop = True
-
-        new_seen = set()
-        for val in seen:
-            for op in ops:
-                new_val = calculate([op], val)
-                # print(f"{val=}, {op=}, {new_val=}")
-                if new_val not in seen:
-                    noop = False
-                    new_seen.add(new_val)
-                    # print(new_val)
+    while True:
+        new_seen = set(calculate(val, op) for op in ops for val in seen)
+        if seen >= new_seen:
+            break
 
         seen |= new_seen
 
